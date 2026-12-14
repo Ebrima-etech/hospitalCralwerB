@@ -1,0 +1,99 @@
+# The whole system on one server. See DEPLOY.md.
+# Expects the web app's repository next to this one.
+name: medid
+
+x-backend: &backend
+  build: ..
+  image: medid-api
+  restart: unless-stopped
+  environment: &backend-env
+    DEBUG: "False"
+    SECRET_KEY: ${SECRET_KEY:?Run setup.sh first}
+    INTERNAL_KEY: ${INTERNAL_KEY:?Run setup.sh first}
+    DATABASE_URL: postgres://medid:${DB_PASSWORD:?Run setup.sh first}@db:5432/medid
+    ALLOWED_HOSTS: ${DOMAIN:?Run setup.sh first},api
+    CSRF_TRUSTED_ORIGINS: https://${DOMAIN}
+    PUBLIC_WEB_URL: https://${DOMAIN}
+    KEEP_SCAN_LOG_DAYS: ${KEEP_SCAN_LOG_DAYS:-0}
+    KEEP_ACCESS_LOG_DAYS: ${KEEP_ACCESS_LOG_DAYS:-0}
+    KEEP_AUDIT_LOG_DAYS: ${KEEP_AUDIT_LOG_DAYS:-0}
+    KEEP_SYNC_LOG_DAYS: ${KEEP_SYNC_LOG_DAYS:-0}
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "5" }
+
+services:
+  db:
+    image: postgres:17-trixie
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: medid
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: medid
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD, pg_isready, -U, medid, -d, medid]
+      interval: 5s
+      retries: 20
+    logging: *logging
+
+  api:
+    <<: *backend
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, python, deploy/health.py]
+      interval: 15s
+      timeout: 10s
+      start_period: 60s
+      retries: 4
+    logging: *logging
+
+  # Once a day: backup, delete old logs, clear old logins.
+  jobs:
+    <<: *backend
+    command: sh deploy/jobs.sh
+    environment:
+      <<: *backend-env
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:?Run setup.sh first}
+      KEEP_BACKUP_DAYS: ${KEEP_BACKUP_DAYS:-30}
+    volumes: [backups:/backups]
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:  # unhealthy if there is no backup from the last 26 hours
+      test: [CMD-SHELL, 'test -n "$$(find /backups -name "*.gpg" -mmin -1560)"']
+      interval: 10m
+      start_period: 5m
+      start_interval: 10s
+    logging: *logging
+
+  web:
+    build:
+      context: ../../hospitalCralwerF
+      args: { API_ORIGIN: "http://api:8000" }
+    image: medid-web
+    restart: unless-stopped
+    environment:
+      API_ORIGIN: http://api:8000
+      INTERNAL_KEY: ${INTERNAL_KEY}
+    depends_on:
+      api: { condition: service_healthy }
+    logging: *logging
+
+  # The only service reachable from outside. Gets and renews the HTTPS certificate by itself.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment: { DOMAIN: "${DOMAIN}" }
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on: [web]
+    logging: *logging
+
+volumes:
+  db:
+  backups:
+  caddy:

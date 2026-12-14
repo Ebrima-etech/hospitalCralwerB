@@ -1,0 +1,11 @@
+Django==6.1
+djangorestframework==3.18.0
+dj-database-url==3.1.2
+python-decouple==3.8
+psycopg==3.3.4
+psycopg-binary==3.3.4
+pillow==12.3.0
+cryptography==51.0.1
+segno==1.6.6
+gunicorn==26.1.0
+tzdata==2026.3

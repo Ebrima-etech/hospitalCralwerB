@@ -1,0 +1,35 @@
+name: Check
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  # Runs the real containers, except the web app, which is checked in its own repository.
+  containers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run: { working-directory: deploy }
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh setup.sh medid.example.org
+      - name: Start the database, backend and daily jobs
+        run: docker compose up -d --build --wait --wait-timeout 300 db api jobs
+      - name: Tests on this PostgreSQL version
+        run: docker compose exec -T -e DEBUG=True api python manage.py test --noinput
+      - name: Missing migrations
+        run: docker compose exec -T api python manage.py makemigrations --check --dry-run
+      - name: First admin
+        run: docker compose exec -T api python manage.py create_admin tester "Test Admin" > /dev/null
+      - name: Restore a backup
+        run: |
+          docker compose exec -T jobs sh deploy/backup.sh
+          docker compose exec -T db createdb -U medid restore_test
+          docker compose exec -T jobs sh -c 'sh deploy/restore.sh "$(ls -t /backups/*.gpg | head -1)" "${DATABASE_URL%/*}/restore_test"'
+      - name: Caddy settings
+        run: docker run --rm -e DOMAIN=medid.example.org -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
+      - name: Logs
+        if: failure()
+        run: docker compose ps -a; docker compose logs --tail 100

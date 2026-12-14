@@ -1,0 +1,19 @@
+# No access log on purpose: a card's address contains its code.
+{$DOMAIN} {
+	request_body {
+		max_size 10MB
+	}
+	header ?Strict-Transport-Security "max-age=31536000"
+	header -Server
+
+	# Large batches from the hospitals go straight to the backend.
+	handle /api/v1/sync/* {
+		reverse_proxy api:8000
+	}
+	handle {
+		reverse_proxy web:3000 {
+			# The visitor's real address, for the scan limits. Anything they send themselves is replaced.
+			header_up X-Real-IP {remote_host}
+		}
+	}
+}
