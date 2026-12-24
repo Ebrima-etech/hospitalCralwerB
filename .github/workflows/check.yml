@@ -6,6 +6,38 @@ permissions:
   contents: read
 
 jobs:
+  # Starts the backend the way Render does. See render.yaml.
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      db:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: only-for-this-check }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 3s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://postgres:only-for-this-check@localhost:5432/postgres
+      PUBLIC_WEB_URL: https://cards.example.org
+      RENDER_EXTERNAL_HOSTNAME: medid-api.onrender.com
+      PORT: "10000"
+      GUNICORN_CMD_ARGS: --preload --access-logfile - --bind=0.0.0.0:10000
+      WEB_CONCURRENCY: "4"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version-file: .python-version }
+      - run: pip install -r requirements.txt
+      - name: Start it and check it answers without logging requests
+        run: |
+          export SECRET_KEY=$(openssl rand -base64 32) INTERNAL_KEY=$(openssl rand -base64 32)
+          sh deploy/start.sh > api.log 2>&1 &
+          for i in $(seq 30); do curl -fs -H "Host: $RENDER_EXTERNAL_HOSTNAME" localhost:10000/api/v1/health/ && break; sleep 1; done
+          curl -fsS -H "Host: $RENDER_EXTERNAL_HOSTNAME" localhost:10000/api/v1/health/
+          sh deploy/daily.sh
+          cat api.log
+          ! grep -q "GET /api" api.log
+
   # Runs the real containers, except the web app, which is checked in its own repository.
   containers:
     runs-on: ubuntu-24.04

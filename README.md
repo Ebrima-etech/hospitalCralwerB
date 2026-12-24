@@ -61,7 +61,8 @@ The demo accounts are listed at the top of `medid/management/commands/seed_demo.
 
 ## Before real patients
 
-Plan v1.1 requires decisions D1 to D7 and the legal check first. To put it on a server, follow [DEPLOY.md](DEPLOY.md).
+Plan v1.1 requires decisions D1 to D7 and the legal check first. To put it online, follow
+[RENDER.md](RENDER.md) for Render, or [DEPLOY.md](DEPLOY.md) for your own server.
 With `DEBUG=False` the backend refuses to start on unsafe settings and says which ones.
 
 Not built yet: the sync module inside the hospital software, the offline caravan app, SMS on scan,

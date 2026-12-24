@@ -14,6 +14,8 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = config('SECRET_KEY')
 DEBUG = config('DEBUG', default=False, cast=bool)
 ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='localhost,127.0.0.1', cast=Csv())
+if render_host := config('RENDER_EXTERNAL_HOSTNAME', default=''):  # set by Render, see RENDER.md
+    ALLOWED_HOSTS.append(render_host)
 
 # Django admin is left out on purpose: it would let someone read medical records
 # without writing to the access log.
@@ -71,7 +73,9 @@ CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'
 # A sync batch may carry photos, so allow more than Django's 2.5 MB default.
 DATA_UPLOAD_MAX_MEMORY_SIZE = 8 * 1024 * 1024
 
-CSRF_TRUSTED_ORIGINS = config('CSRF_TRUSTED_ORIGINS', default='http://localhost:3100', cast=Csv())
+# Public address of the web app. Printed inside every QR code.
+PUBLIC_WEB_URL = config('PUBLIC_WEB_URL', default='http://localhost:3100').rstrip('/')
+CSRF_TRUSTED_ORIGINS = config('CSRF_TRUSTED_ORIGINS', default=PUBLIC_WEB_URL, cast=Csv())
 SESSION_COOKIE_NAME = 'medid_session'
 CSRF_COOKIE_NAME = 'medid_csrf'
 SESSION_COOKIE_AGE = 8 * 60 * 60
@@ -79,6 +83,9 @@ SESSION_COOKIE_SAMESITE = CSRF_COOKIE_SAMESITE = 'Lax'
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 HTTPS_ONLY = config('HTTPS_ONLY', default=not DEBUG, cast=bool)
 SECURE_SSL_REDIRECT = SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = HTTPS_ONLY
+# A host's own health checks may use plain http. A redirect would count as healthy even with
+# the database down. This page holds no data.
+SECURE_REDIRECT_EXEMPT = [r'^api/v1/health/$']
 SECURE_HSTS_SECONDS = 31536000 if HTTPS_ONLY else 0
 X_FRAME_OPTIONS = 'DENY'
 
@@ -96,8 +103,6 @@ TIME_ZONE = 'Africa/Banjul'
 USE_TZ = True
 
 # --- Medical ID ---------------------------------------------------------------
-# Public address of the web app. Printed inside every QR code.
-PUBLIC_WEB_URL = config('PUBLIC_WEB_URL', default='http://localhost:3100').rstrip('/')
 # Shared with the web server, so it can pass on the real visitor's address.
 INTERNAL_KEY = config('INTERNAL_KEY', default='')
 # Two-factor login for staff and admins. Only switch off for local development.

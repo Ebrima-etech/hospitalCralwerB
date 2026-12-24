@@ -5,6 +5,7 @@ from unittest import mock
 
 from django.core.cache import cache
 from django.core.management import call_command
+from django.db import OperationalError
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -544,3 +545,11 @@ class Upkeep(Base):
 
     def test_health_check_needs_no_login_and_says_nothing_else(self):
         self.assertEqual(APIClient().get('/api/v1/health/').data, {'status': 'ok'})
+
+    @override_settings(SECURE_SSL_REDIRECT=True)
+    def test_health_check_reports_a_broken_database_over_plain_http(self):
+        client = APIClient(raise_request_exception=False)
+        self.assertEqual(client.get('/api/v1/health/').status_code, 200)
+        self.assertEqual(client.get('/api/v1/session/').status_code, 301)
+        with mock.patch('medid.views_open.connection.cursor', side_effect=OperationalError):
+            self.assertEqual(client.get('/api/v1/health/').status_code, 500)
