@@ -1,8 +1,9 @@
 """Fill an empty development database with made-up people: python manage.py seed_demo
 
 Everything goes through the same code a real sync uses. Log in with any username
-below and DEMO_PASSWORD. These accounts must never exist on a real server, so the
-command refuses to run unless DEBUG is on.
+below and DEMO_PASSWORD. An online database gets a new random password instead, shown
+once at the end. These accounts must never exist next to real patients, so the command
+refuses to run unless DEBUG is on.
 """
 import base64
 import io
@@ -11,11 +12,13 @@ from datetime import date, timedelta
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 from django.utils import timezone
 from PIL import Image, ImageDraw
 
 from medid import intake, matching
 from medid.models import Card, Centre, ConditionMapping, MedicalEntry, Patient, SourceRecord, User, hash_token
+from medid.views_admin import temporary_password
 
 DEMO_PASSWORD = 'demo-only-9247'
 USERS = [
@@ -44,11 +47,14 @@ def portrait(name, rng):
 class Command(BaseCommand):
     help = 'Create made-up centres, accounts and patients for development.'
 
+    @transaction.atomic  # all of it or nothing
     def handle(self, *args, **options):
         if not settings.DEBUG:
             raise CommandError('Demo data is only for development (DEBUG=True).')
         if Centre.objects.exists():
             raise CommandError('The database already has data. Use an empty one.')
+        online = settings.DATABASES['default'].get('HOST') not in (None, '', 'localhost', '127.0.0.1')
+        password = temporary_password() if online else DEMO_PASSWORD
         rng = random.Random(7)
         centres = []
         for name, region in (('Demo Central Clinic', 'Greater Banjul'), ('Demo Riverside Health Centre', 'North Bank')):
@@ -61,7 +67,7 @@ class Command(BaseCommand):
         users = {}
         for username, name, role, centre, caravan in USERS:
             users[username] = User.objects.create_user(
-                username, DEMO_PASSWORD, full_name=name, role=role, caravan=caravan, must_change_password=False,
+                username, password, full_name=name, role=role, caravan=caravan, must_change_password=False,
                 centre=None if centre is None else centres[centre])
 
         people = []
@@ -106,8 +112,8 @@ class Command(BaseCommand):
             Card.objects.create(source=SourceRecord.objects.get(local_id=f'P{i:04d}'), token_hash=hash_token(code),
                                 choices={**Card.PUBLIC_DEFAULTS, **Card.PRINT_DEFAULTS, **choices})
         self.stdout.write(self.style.SUCCESS(
-            f'Created {Patient.objects.count()} made-up patients. Accounts and the password are at the top of '
-            f'seed_demo.py. Try {settings.PUBLIC_WEB_URL}/c/demo-card-default'))
+            f'Created {Patient.objects.count()} made-up patients. The accounts are at the top of seed_demo.py. '
+            f'Password: {password if online else "also there"}. Try {settings.PUBLIC_WEB_URL}/c/demo-card-default'))
 
     def consent(self, name):
         return dict(given_by=name, relationship='self', wording_version='demo', given_at=timezone.now())
