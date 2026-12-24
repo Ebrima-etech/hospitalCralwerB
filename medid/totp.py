@@ -48,5 +48,12 @@ def check(user, code):
     return False
 
 
+def already_used(user, code):
+    """True for a code that was right but has been used, so the person can be told to wait for the next one."""
+    if not user.totp_confirmed or user.totp_last_step < int(time.time()) // STEP - 1:
+        return False
+    return hmac.compare_digest(code_at(get_secret(user), user.totp_last_step).encode(), str(code).encode())
+
+
 def uri(user, secret):
     return f'otpauth://totp/{quote("Medical ID:" + user.username)}?secret={secret}&issuer=Medical%20ID'

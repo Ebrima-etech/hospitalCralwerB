@@ -426,6 +426,29 @@ class Login(Base):
             later = totp.code_at(step.data['secret'], int(time.time()) // 30)
             self.assertEqual(second.post('/api/v1/login/code/', {'code': later}, format='json').status_code, 200)
 
+    @override_settings(REQUIRE_2FA=True)
+    def test_starting_again_keeps_the_scanned_code_only_in_that_browser(self):
+        client, other = APIClient(), APIClient()
+        first = self.login(client).data['secret']
+        self.assertEqual(self.login(client).data['secret'], first)
+        code = totp.code_at(first, int(time.time()) // 30)
+        self.assertNotEqual(self.login(other).data['secret'], first)
+        self.assertEqual(client.post('/api/v1/login/code/', {'code': code}, format='json').status_code, 400)
+        new = self.login(client).data['secret']
+        self.assertNotEqual(new, first)
+        code = totp.code_at(new, int(time.time()) // 30)
+        self.assertEqual(client.post('/api/v1/login/code/', {'code': code}, format='json').status_code, 200)
+
+    @override_settings(REQUIRE_2FA=True)
+    def test_a_used_code_is_explained(self):
+        client = APIClient()
+        code = totp.code_at(self.login(client).data['secret'], int(time.time()) // 30)
+        client.post('/api/v1/login/code/', {'code': code}, format='json')
+        self.login(client)
+        self.assertIn('already been used', client.post('/api/v1/login/code/', {'code': code}, format='json').data['detail'])
+        wrong = f'{(int(code) + 1) % 1000000:06d}'
+        self.assertIn('not right', client.post('/api/v1/login/code/', {'code': wrong}, format='json').data['detail'])
+
     def test_known_totp_value(self):
         secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'  # RFC 6238 test key
         self.assertEqual(totp.code_at(secret, 59 // 30), '287082')

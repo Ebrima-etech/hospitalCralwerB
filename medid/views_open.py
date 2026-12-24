@@ -118,7 +118,14 @@ class Login(APIView):
         request.session['pending_user'] = user.pk
         if user.totp_confirmed:
             return Response({'step': 'code'})
-        secret = totp.new_secret(user)
+        # Starting again in the same browser keeps the QR code they may already have scanned. Anyone else
+        # gets a new one, so nobody who saw an earlier code can use it once setup is finished.
+        shown = request.session.get('setup_shown')
+        if user.totp_secret and shown == hash_token(user.totp_secret):
+            secret = totp.get_secret(user)
+        else:
+            secret = totp.new_secret(user)
+            request.session['setup_shown'] = hash_token(user.totp_secret)
         return Response({'step': 'setup', 'secret': secret, 'qr': qr_svg(totp.uri(user, secret))})
 
 
@@ -133,10 +140,19 @@ class LoginCode(APIView):
             raise ValidationError({'detail': 'Please log in again.'})
         key = f'code:{user.pk}'
         limits.check(key, 8)
-        if not totp.check(user, str(request.data.get('code', '')).replace(' ', '')):
+        code = ''.join(str(request.data.get('code', '')).split())
+        if not totp.check(user, code):
             limits.count(key, 900)
-            raise ValidationError({'detail': 'That code is not right. Wait for a new one and try again.'})
+            if totp.already_used(user, code):
+                message = 'That code has already been used. Wait up to 30 seconds for the next one in your app.'
+            elif not user.totp_confirmed:
+                message = ('That code is not right. If your app has more than one Medical ID entry for this username, '
+                           'delete them all and scan the code on this page again.')
+            else:
+                message = 'That code is not right. Check you are using the entry for this username, or wait for a new code.'
+            raise ValidationError({'detail': message})
         del request.session['pending_user']
+        request.session.pop('setup_shown', None)
         login(request, user, backend='django.contrib.auth.backends.ModelBackend')
         audit('logged in', user.username, user, user.centre)
         return Response({'step': 'done', 'user': me(user)})
